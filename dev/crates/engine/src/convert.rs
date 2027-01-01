@@ -18,17 +18,7 @@ fn epoch_date() -> NaiveDate {
     NaiveDate::from_ymd_opt(1970, 1, 1).expect("valid epoch")
 }
 
-/// Convert ClearPipe `FieldType` to Arrow `DataType`.
-pub fn field_type_to_arrow(ft: &FieldType) -> DataType {
-    match ft {
-        FieldType::String => DataType::Utf8,
-        FieldType::Int64 => DataType::Int64,
-        FieldType::Boolean => DataType::Boolean,
-        FieldType::Date => DataType::Date32,
-        FieldType::Timestamp => DataType::Timestamp(TimeUnit::Microsecond, None),
-        FieldType::Decimal { precision, scale } => DataType::Decimal128(*precision, *scale),
-    }
-}
+pub use operators::source_reject::field_type_to_arrow;
 
 /// Convert a resolved `ParamValue` into a strongly-typed DataFusion `ScalarValue`.
 pub fn param_to_scalar(param: &ParamValue) -> Result<ScalarValue> {
@@ -64,6 +54,7 @@ pub fn param_to_scalar(param: &ParamValue) -> Result<ScalarValue> {
             let scaled = parse_decimal_i128(param.value.trim(), *scale)?;
             Ok(ScalarValue::Decimal128(Some(scaled), *precision, *scale))
         }
+        FieldType::Double => Ok(ScalarValue::Float64(Some(double(param.value.trim())?))),
     }
 }
 
@@ -165,7 +156,11 @@ fn build_array(ft: &FieldType, cells: &[Option<&str>]) -> Result<ArrayRef> {
                 match c {
                     None => vals.push(None),
                     Some(s) => {
-                        let d = NaiveDate::parse_from_str(s, "%Y-%m-%d")?;
+                        let Ok(d) = NaiveDate::parse_from_str(s, "%Y-%m-%d") else {
+                            // The way of the file does not count here: the table has the value, not the text.
+                            let example = ir::dates::parse_day(s).unwrap_or_else(|| NaiveDate::from_ymd_opt(2026, 12, 22).expect("a date"));
+                            bail!("'{s}' is not a date for this table; write it like {example}");
+                        };
                         vals.push(Some((d - epoch_date()).num_days() as i32));
                     }
                 }
@@ -193,7 +188,15 @@ fn build_array(ft: &FieldType, cells: &[Option<&str>]) -> Result<ArrayRef> {
             let arr = Decimal128Array::from(vals).with_precision_and_scale(*precision, *scale)?;
             Ok(Arc::new(arr))
         }
+        FieldType::Double => {
+            let vals = cells.iter().map(|c| c.map(double).transpose()).collect::<Result<Vec<_>>>()?;
+            Ok(Arc::new(Float64Array::from(vals)))
+        }
     }
+}
+
+fn double(s: &str) -> Result<f64> {
+    ir::parse_double(s).with_context(|| format!("'{s}' is not a number"))
 }
 
 /// Accepts `YYYY-MM-DD HH:MM:SS` (or `T`) with an optional fraction of up to six digits.
@@ -305,5 +308,18 @@ pub fn format_decimal_i128(val: i128, scale: i8) -> String {
         format!("-{body}")
     } else {
         body
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_date_as_in_the_file_says_how_the_table_wants_it() {
+        let why = |s: &str| build_array(&FieldType::Date, &[Some(s)]).unwrap_err().to_string();
+        assert_eq!(why("20261221"), "'20261221' is not a date for this table; write it like 2026-12-21");
+        assert_eq!(why("soon"), "'soon' is not a date for this table; write it like 2026-12-22");
+        assert!(build_array(&FieldType::Date, &[Some("2026-12-21"), None]).is_ok());
     }
 }

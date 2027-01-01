@@ -51,14 +51,23 @@ BEGIN
 END
 RC
 (cd "$work" && $tool-windres icon.rc -O coff -o icon.o)
+# CMake remembers the compiler script of the last build, which is gone by now.
+find "$built/$target/release/build" -type d -path '*rdkafka-sys*/out/build' -prune -exec rm -rf {} + 2>/dev/null || true
 cargo rustc --locked --release -p cli --bin clearpipe --target $target -- -C link-arg="$work/icon.o"
 program="$built/$target/release/clearpipe.exe"
+# With lto = "fat" the linker leaves 40 MB of symbols in, whatever Cargo.toml says about strip.
+$tool-strip --strip-all "$program"
 if strings -a "$program" | grep -F -e "$HOME/" -e "$cargo" -e "$PWD" -e "$built" -e "$work" | cut -c1-200 | head -5 | grep .; then
     echo "the program still names folders of this machine" >&2; exit 1
 fi
 # Anything that Windows does not have itself would be missing on the machine of the user.
 extra="$($tool-objdump -p "$program" | awk '/DLL Name/ {print tolower($3)}' | grep -E '^(lib|vcruntime|msvcp|zlib|ssleay)' || true)"
 if [ -n "$extra" ]; then echo "needs other files: $extra" >&2; exit 1; fi
+# Windows moves the program in memory; an old linker then breaks every variable of a thread, and the program
+# stops before it begins. Rust 1.101 and newer need binutils 2.44 (rust-lang/rust#168322). Wine does not show it.
+if $tool-objdump -p "$program" | grep HIGHLOW > /dev/null; then
+    echo "the program would not start on Windows: use Rust 1.100.1, or binutils 2.44 and newer" >&2; exit 1
+fi
 $tool-windres -J coff -O rc "$program" | grep ICON > /dev/null || { echo "the icon is not in the program" >&2; exit 1; }
 mkdir -p "${1:-$built/packages}"
 out="$(cd "${1:-$built/packages}" && pwd)"

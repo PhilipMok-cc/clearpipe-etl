@@ -1,11 +1,13 @@
 mod cleaner;
 mod codes;
+mod joins;
 mod key_index;
 mod memory;
+mod moments;
 mod order;
-pub mod bench;
 pub mod convert;
 pub mod dictionary;
+pub mod git;
 pub mod log;
 pub mod progress;
 mod regexp;
@@ -13,23 +15,21 @@ mod tree_get;
 mod relational;
 pub mod query;
 pub mod runner;
+pub mod stop;
 pub mod store;
 pub mod testing;
 mod testing_types;
 pub mod udf;
 
-pub use bench::{
-    run_fsm_vs_longtable_benchmark, run_synthetic_benchmark, run_waterfall_benchmark, BenchReport,
-    FsmBenchReport, WaterfallBenchReport,
-};
 pub use runner::{
     checked_days, checked_runs, Checked, CheckedDay, CheckedRun, NodeTime,
-    observed, output_types, stand_ins, run_records, RunRecord, Used, dataset_days, dataset_root, datasets_in, DatasetDay, find_key, list_key_maps, KeyMapInfo, list_sent, sent_from, settle_sent, SentAs, SentRow, SentTo,
-    bind_sql_params, build_session_context, check_env, check_format_folder, check_formats, param_texts, peek_pipeline_stage, run_pipeline, source_columns, table_columns,
-    run_pipeline_until, run_pipeline_with_config, try_format, EngineConfig, PeekResult, Personal, RunSummary, SinkOutputSummary, Trial, TrialOptions, TrialOutput, TrialRow,
+    check_expressions, observed, output_types, resolve_stand_ins, run_records, RunRecord, Used, dataset_days, DatasetDay, DatasetPlaces, find_key, list_key_maps, KeyMapInfo, list_sent, sent_from, settle_sent, SentAs, SentRow, SentTo,
+    bind_sql_params, build_session_context, check_env, check_format_folder, check_rules_file, check_rules_folder, check_formats, param_texts, peek_pipeline_stage, read_source, source_overview, Overview, OverviewColumn, SuggestedCheck, OVERVIEW_ROWS, run_pipeline, source_columns, table_columns,
+    run_pipeline_until, run_pipeline_with_config, try_format, EngineConfig, PeekResult, Personal, RunSummary, SinkOutputSummary, Trial, TrialOptions, TrialOutput, TrialRow, weight, Weight,
 };
-pub use memory::{leave_memory, memory_to_spare, MOST_MEMORY};
+pub use memory::{cpu_time, leave_memory, memory_to_spare, most_memory_used, MOST_MEMORY};
 pub use query::query_files;
+pub use runner::{dimension, look, with_remembered};
 pub use progress::{Progress, Snapshot};
 pub use store::{StageData, StageStore, StageWriter};
 pub use testing::{result_of_test, run_pipeline_tests, tables_for_test, testable, TestOutcome, TestStatus, TestTable};

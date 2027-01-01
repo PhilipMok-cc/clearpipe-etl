@@ -9,12 +9,12 @@ pipemd.workspace = true
 ir.workspace = true
 operators.workspace = true
 engine.workspace = true
+compare.workspace = true
 connectors.workspace = true
 chrono.workspace = true
 encoding_rs.workspace = true
 datafusion.workspace = true
 csv.workspace = true
-futures.workspace = true
 tokio.workspace = true
 anyhow.workspace = true
 regex.workspace = true
@@ -22,5 +22,6 @@ serde_json.workspace = true
 toml_edit.workspace = true
 
 [dev-dependencies]
+rust_xlsxwriter = "0.107"
 flate2.workspace = true
 tempfile.workspace = true

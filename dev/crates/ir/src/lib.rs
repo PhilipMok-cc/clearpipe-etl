@@ -1,3 +1,4 @@
+pub mod calendar;
 pub mod compiler;
 pub mod contract;
 pub mod dataset;
@@ -11,6 +12,7 @@ pub mod fsm;
 pub mod output;
 pub mod fn_inline;
 pub mod frame;
+pub mod housekeeping;
 pub mod kafka;
 pub mod lineage;
 pub mod lint;
@@ -20,13 +22,16 @@ pub mod per_row;
 pub mod pii;
 pub mod pieces;
 pub mod remote;
+pub mod rules;
 pub mod schema;
 pub mod schema_file;
 mod settings;
 mod floats;
 pub mod sql_columns;
+pub mod sql_names;
 pub mod subflow;
 pub mod tree;
+pub mod unfinished;
 
 pub use compiler::{
     CHANGE_COLUMNS,
@@ -41,20 +46,25 @@ pub use fn_inline::{inline_functions, FnDef};
 pub use lint::{lint_pipeline, LintDiagnostic, LintSeverity};
 pub use kafka::{load_kafka_servers, KafkaAuth, KafkaServer, SchemaRegistry};
 pub use params::{
-    state_dir, DbKind,
-    date_text, expand_text, expand_uri_template, fill_params, load_connections, load_param_set, param_set_values, param_text, resolve_params, Connection, ParamDef, ParamSource, ParamValue,
+    checked_value, state_dir, DbKind,
+    date_text, expand_text, expand_uri_template, fill_params, load_connections, load_param_set, param_set_values, param_text, resolve_params, Connection, ParamDef, ParamFrom, ParamSource, ParamValue,
     ResolvedParams,
 };
 pub use per_row::{row_columns, row_pieces, RowPiece};
 pub use pii::{analyze_pii_lineage, PiiLineageReport, RIGHT_SUFFIX};
 pub use remote::{load_file_servers, FileCommand, FileServer, FileServerKind, HttpAuth, Pages, RemoteFile, Sent, SOAP_11, SOAP_12};
+pub use sql_names::fill_names;
 pub use subflow::SubflowCall;
-pub use schema::{parse_column_spec, ColumnSpec, FieldType};
+pub use schema::{parse_column_spec, parse_double, ColumnSpec, FieldType};
 
 use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub enum IrError {
+    /// Marked by a person or by the program that wrote the file.
+    #[error("unfinished, so it cannot run yet. Still to be done:\n{}\nWhen a line is done, delete its setting 'unfinished'", list.join("\n"))]
+    Unfinished { list: Vec<String> },
+
     #[error(transparent)]
     PipeMd(#[from] pipemd::PipeMdError),
 
@@ -68,7 +78,7 @@ pub enum IrError {
     #[error("config parse error in '{path}': {message}")]
     ConfigParse { path: String, message: String },
 
-    #[error("forbidden floating-point type '{raw}' in banking schema; use decimal(p, s)")]
+    #[error("forbidden floating-point type '{raw}'; use decimal(p, s) for amounts and double for rates")]
     ForbiddenFloatType { raw: String },
 
     #[error("invalid type '{raw}'; use string, int, boolean, date, timestamp or decimal(p, s)")]
@@ -158,7 +168,7 @@ mod tests {
         assert!(d.nullable);
         assert!(!d.pii);
 
-        let err = parse_column_spec("bad", "double", false).unwrap_err();
+        let err = parse_column_spec("bad", "float", false).unwrap_err();
         assert!(matches!(err, IrError::ForbiddenFloatType { .. }));
     }
 
@@ -191,7 +201,7 @@ mod tests {
 
     #[test]
     fn dates_in_a_path_are_compact_unless_a_pattern_is_written() {
-        let param = |name: &str, param_type| ParamDef { name: name.into(), param_type, required: true, default: None };
+        let param = |name: &str, param_type| ParamDef { name: name.into(), param_type, required: true, default: None, from: None };
         let defs = [param("biz_date", FieldType::Date), param("region", FieldType::String)];
         let with = |day: &str| {
             let given = HashMap::from([("biz_date".to_string(), day.to_string()), ("region".to_string(), "HK".to_string())]);
@@ -221,6 +231,7 @@ mod tests {
             param_type: FieldType::String,
             required: false,
             default: Some("fallback".to_string()),
+            from: None,
         }];
         let mut rt = HashMap::new();
         rt.insert("note".to_string(), "".to_string());
@@ -232,6 +243,58 @@ mod tests {
         let r_omitted = resolve_params(Path::new("."), &[], &defs, "dev", &HashMap::new(), None).unwrap();
         assert_eq!(r_omitted.params["note"].value, "fallback");
         assert_eq!(r_omitted.params["note"].source, ParamSource::Default);
+    }
+
+    /// A map that names a column its input does not have is refused before any row arrives:
+    /// in a mapping, a condition, a variable or a function of the pipeline. What cannot be told
+    /// is let through.
+    #[test]
+    fn a_map_names_columns_that_its_input_has() {
+        let pipe = |schema: &str, var: &str, when: &str, expr: &str, body: &str, unmapped: &str| {
+            format!(
+                "~~~~toml pipeline\nid = \"m\"\n\n[params]\nfloor = {{ type = \"int\", default = \"10\" }}\n~~~~\n\n\
+                 ~~~~toml fn\nname = \"grade\"\nparams = [{{ name = \"score\", type = \"int64\" }}]\nreturns = \"string\"\nbody = \"{body}\"\n~~~~\n\n\
+                 ~~~~toml node\nid = \"src\"\ntype = \"source.file\"\nuri = \"a.parquet\"\n{schema}~~~~\n\n\
+                 ~~~~toml node\nid = \"calc\"\ntype = \"transform.map\"\ninput = \"src\"\n\n[stage_vars]\nsv_twice = \"{var}\"\nsv_more = \"sv_twice + 1\"\n\n\
+                 [outputs.main]\nwhen = \"{when}\"\n{unmapped}\n[outputs.rest]\notherwise = true\n~~~~\n\n\
+                 #### Mapping: `calc.main`\n\n| target | type | expr |\n| --- | --- | --- |\n| id | string | id |\n| g | string | {expr} |\n| more | int | sv_more |\n\n\
+                 #### Mapping: `calc.rest`\n\n| target | type | expr |\n| --- | --- | --- |\n| id | string | id |\n\n\
+                 ~~~~toml node\nid = \"out\"\ntype = \"sink.file\"\ninput = \"calc.main\"\nuri = \"o.csv\"\n~~~~\n"
+            )
+        };
+        let schema = "[schema]\nid = \"string\"\nTotal_Score = \"int\"\n";
+        let (var, when, expr, body) = ("total_score * 2", "total_score >= $floor AND sv_twice > 0", "grade(total_score)", "CASE WHEN score >= 700 THEN 'A' ELSE 'B' END");
+        let check = |md: String| compile_pipeline(&parse_pipe_md(&md).unwrap(), &ProjectDefaults::default()).map(|_| ()).map_err(|e| e.to_string());
+        for unmapped in ["", "unmapped = \"passthrough\""] {
+            check(pipe(schema, var, when, expr, body, unmapped)).unwrap();
+            let wrong = [
+                pipe(schema, "total_scoreX * 2", when, expr, body, unmapped),
+                pipe(schema, var, "total_scoreX >= $floor", expr, body, unmapped),
+                pipe(schema, var, when, "grade(total_scoreX)", body, unmapped),
+                pipe(schema, var, when, expr, "CASE WHEN score >= 700 AND total_scoreX > 0 THEN 'A' ELSE 'B' END", unmapped),
+            ];
+            for md in wrong {
+                let e = check(md).unwrap_err();
+                assert!(e.contains("calc") && e.contains("total_scoreX") && e.contains("Total_Score") && !e.contains("_port_id"), "{e}");
+            }
+            // Nobody knows the columns of a Parquet file without a schema, so nothing is said.
+            check(pipe("", "total_scoreX * 2", when, expr, body, unmapped)).unwrap();
+        }
+    }
+
+    /// A person who puts one mistake right must not be shown another one by chance.
+    #[test]
+    fn of_several_mistakes_the_same_one_is_reported_every_time() {
+        let mut md = "~~~~toml pipeline\nid = \"e\"\n~~~~\n\n~~~~toml node\nid = \"src\"\ntype = \"source.file\"\nuri = \"a.csv\"\n[schema]\nk = \"string\"\n~~~~\n".to_string();
+        for n in ["wrong_c", "wrong_a", "wrong_b"] {
+            md += &format!("\n~~~~toml node\nid = \"{n}\"\ntype = \"transform.sql\"\nsql = \"SELECT nope_{n} FROM s\"\n[inputs]\ns = \"src\"\n~~~~\n");
+        }
+        md += "\n~~~~toml node\nid = \"out\"\ntype = \"sink.file\"\ninput = \"wrong_a\"\nuri = \"o.csv\"\n~~~~\n";
+        let doc = parse_pipe_md(&md).unwrap();
+        for _ in 0..30 {
+            let e = compile_pipeline(&doc, &ProjectDefaults::default()).unwrap_err().to_string();
+            assert!(e.contains("wrong_a") && e.contains("nope_wrong_a"), "{e}");
+        }
     }
 
     #[test]
@@ -290,7 +353,7 @@ amount = "decimal(18, 2)?"
 ~~~~toml node
 id = "tr"
 type = "transform.sql"
-sql = "SELECT cust_id, SUM(CAST(amount AS DOUBLE)) AS total, CURRENT_DATE AS dt FROM src"
+sql = "SELECT cust_id, amount, SUM(CAST(amount AS DOUBLE)) AS total, CURRENT_DATE AS dt FROM src GROUP BY cust_id, amount"
 [inputs]
 src = "src"
 ~~~~
@@ -327,6 +390,48 @@ uri = "out/x.parquet"
         assert!(codes.contains(&"FS-LINT-003"), "missing 003: {diags:?}");
         assert!(codes.contains(&"FS-LINT-004"), "missing 004: {diags:?}");
         assert!(codes.contains(&"FS-LINT-005"), "missing 005: {diags:?}");
+    }
+
+    /// FS-LINT-004 of `data/a_<date>.csv` with these files, declared columns and one step that adds up.
+    fn warns_of_currencies(headers: &[&str], columns: &str, step: &str) -> bool {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("data")).unwrap();
+        for (i, h) in headers.iter().enumerate() {
+            std::fs::write(dir.path().join(format!("data/a_2026122{i}.csv")), format!("{h}\n")).unwrap();
+        }
+        let md = format!(
+            "~~~~toml pipeline\nid = \"t\"\n~~~~\n\n~~~~toml node\nid = \"src\"\ntype = \"source.file\"\nformat = \"csv\"\nuri = \"data/a_${{param.biz_date}}.csv\"\n[schema]\nk = \"string!\"\n{columns}\n~~~~\n\n\
+             ~~~~toml node\nid = \"cut\"\ntype = \"transform.sql\"\nsql = \"SELECT * FROM s\"\n[inputs]\ns = \"src\"\n~~~~\n\n\
+             ~~~~toml node\nid = \"add\"\n{step}\n~~~~\n\n~~~~toml node\nid = \"snk\"\ntype = \"sink.file\"\ninput = \"add\"\nuri = \"b.csv\"\n~~~~\n"
+        );
+        let defaults = ProjectDefaults { root: dir.path().to_path_buf(), ..ProjectDefaults::default() };
+        let ir = compile_pipeline(&parse_pipe_md(&md).unwrap(), &defaults).unwrap();
+        lint_pipeline(&ir).iter().any(|d| d.code == "FS-LINT-004")
+    }
+
+    #[test]
+    fn adding_up_amounts_warns_unless_no_currency_can_be_mixed() {
+        let sql = |what: &str| format!("type = \"transform.sql\"\nsql = \"SELECT k, SUM({what}) AS total FROM s GROUP BY k\"\n[inputs]\ns = \"cut\"");
+        let agg = |what: &str| format!("type = \"transform.aggregate\"\ninput = \"cut\"\ngroup_by = [\"k\"]\n[results]\ntotal = \"sum({what})\"");
+        let amount = "amount = \"decimal(18, 2)!\"";
+        for step in [sql("amount"), agg("amount")] {
+            assert!(!warns_of_currencies(&["k,amount", "k,amount"], amount, &step), "no file has a currency: {step}");
+            assert!(warns_of_currencies(&[], amount, &step), "no file to look at: {step}");
+            for c in ["currency", "CCY", "txn_ccy", "cur", "\u{8ca8}\u{5e63}"] {
+                assert!(warns_of_currencies(&["k,amount", &format!("k,amount,{c}")], amount, &step), "{c} only in one file: {step}");
+            }
+            assert!(warns_of_currencies(&["k,amount"], &format!("{amount}\ncurrency = \"string?\""), &step), "declared: {step}");
+        }
+        let both = "amount = \"decimal(18, 2)!\"\namount_hkd = \"decimal(18, 2)!\"\ncurrency = \"string!\"";
+        let file = ["k,amount,amount_hkd,currency"];
+        for (what, warns) in [("amount_hkd", false), ("amount", true)] {
+            assert_eq!(warns_of_currencies(&file, both, &sql(what)), warns, "{what}");
+            assert_eq!(warns_of_currencies(&file, both, &agg(what)), warns, "{what}");
+        }
+        assert!(warns_of_currencies(&file, both, &sql("amount_hkd + amount")));
+        // A name that only looks like a currency does not keep the amounts apart.
+        let other = agg("amount").replace("[\"k\"]", "[\"current_state\"]");
+        assert!(warns_of_currencies(&["k,amount,currency,current_state"], &format!("{both}\ncurrent_state = \"string!\""), &other));
     }
 
     #[test]

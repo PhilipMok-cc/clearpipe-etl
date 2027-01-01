@@ -46,6 +46,12 @@ for f in flow nodes windows nodes-more waterfall formats subflow; do
   step run "docs/ai/$f.md" -p biz_date=2026-12-22
 done
 
+# The pipeline with its tests in tests.md.
+awk '/^````markdown$/ {on=1; next} /^````$/ {on=0} on' docs/ai/tests.md > pipelines/guide_tests.pipe.md
+for c in validate lint test; do step $c pipelines/guide_tests.pipe.md; done
+grep -qF '3 passed, 0 failed, 0 skipped' <<< "$("$bin" test pipelines/guide_tests.pipe.md 2>&1)" || { echo 'FAIL  the three tests in tests.md did not all run'; exit 1; }
+step run pipelines/guide_tests.pipe.md -p biz_date=2026-12-22
+
 # The two pipelines in datasets.md: one writes the dataset that the other reads.
 awk '/^````markdown$/ {on=1; next} /^````$/ {on=0} on' docs/ai/datasets.md > pipelines/guide_ds_load.pipe.md
 awk '/^`````markdown$/ {on=1; next} /^`````$/ {on=0} on' docs/ai/datasets.md > pipelines/guide_ds_count.pipe.md
@@ -54,6 +60,22 @@ for f in load count; do
   step lint "pipelines/guide_ds_$f.pipe.md"
   step run "pipelines/guide_ds_$f.pipe.md" -p biz_date=2026-12-22
 done
+# A value for the next run, on two days: the second takes what the first left.
+awk '/^``````markdown$/ {on=1; next} /^``````$/ {on=0} on' docs/ai/datasets.md > pipelines/guide_ds_new.pipe.md
+step validate pipelines/guide_ds_new.pipe.md
+step lint pipelines/guide_ds_new.pipe.md
+step run pipelines/guide_ds_new.pipe.md -p biz_date=2026-12-23
+step run pipelines/guide_ds_new.pipe.md -p biz_date=2026-12-24
+grep -qF 'dataset:state.guide_orders 20261223' <<< "$out" || { echo "FAIL  the value of the day before was not used: $out"; exit 1; }
+# The rules in rules.md, with their test in the pipeline that reads the dataset.
+awk '/^````markdown$/ {on=1; next} /^````$/ {on=0} on' docs/ai/rules.md > formats/guide_customer.format.md
+{ echo; awk '/^`````markdown$/ {on=1; next} /^`````$/ {on=0} on' docs/ai/rules.md; } >> pipelines/guide_ds_count.pipe.md
+step validate formats
+grep -qF 'read by guide_ds_count.pipe.md' <<< "$out" || { echo "FAIL  the rules are not found: $out"; exit 1; }
+step validate pipelines/guide_ds_count.pipe.md
+step lint pipelines/guide_ds_count.pipe.md
+step test pipelines/guide_ds_count.pipe.md
+step run pipelines/guide_ds_count.pipe.md -p biz_date=2026-12-22
 step dataset list
 step dictionary
 step query "SELECT * FROM risk.guide_customer WHERE _biz_date = '2026-12-22' LIMIT 20"
@@ -75,6 +97,18 @@ for r in HK JP; do
 done
 step schedule start guide_month_end --date 2026-11-27 --at monthly
 step schedule status guide_month_end --date 2026-11-27 --at monthly
+
+# The example in compare.md, first with a difference and then without.
+mkdir -p compares data/in
+awk '/^````markdown$/ {on=1; next} /^````$/ {on=0} on' docs/ai/compare.md > compares/guide_compare.compare.md
+printf 'txn_id,amount,load_time\nT1,10.00,a\nT2,5.00,a\n' > data/in/old_20261222.csv
+printf 'txn_id,amount,load_time\nT1,10.0,b\nT2,5.01,b\n' > data/in/new_20261222.csv
+step validate compares/guide_compare.compare.md
+if "$bin" compare run guide_compare --date 2026-12-22 > /dev/null; then echo "FAIL  a difference passed"; exit 1; fi
+printf 'txn_id,amount,load_time\nT2,5,b\nT1,10.0,b\n' > data/in/new_20261222.csv
+step compare run guide_compare --date 2026-12-22
+step compare show guide_compare
+step compare list
 
 # The example in service.md: the file, the call and the answer.
 awk '/^````markdown$/ {on=1; next} /^````$/ {on=0} on' docs/ai/service.md > services/guide_split.svc.md
