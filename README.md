@@ -24,6 +24,24 @@ It checks the SHA-256, installs for your own user without administrator rights, 
 
 > **Early version.** The downloads are not signed ([how to open them](https://github.com/PhilipMok-cc/clearpipe-etl-demo#the-first-time-you-open-it)), and the Windows and Linux versions are tested on machines of GitHub, not on servers in use. See [Status](#status).
 
+## Let your AI assistant do it
+
+Add the ClearPipe Skill once. It is one text file, [SKILL.md](skills/clearpipe/SKILL.md). For Claude Code:
+
+```bash
+curl -fsSL --create-dirs -o ~/.claude/skills/clearpipe/SKILL.md https://raw.githubusercontent.com/PhilipMok-cc/clearpipe-etl/main/skills/clearpipe/SKILL.md
+```
+
+For Antigravity:
+
+```bash
+curl -fsSL --create-dirs -o ~/.gemini/config/skills/clearpipe/SKILL.md https://raw.githubusercontent.com/PhilipMok-cc/clearpipe-etl/main/skills/clearpipe/SKILL.md
+```
+
+Then open a new conversation in the folder with your files and say what you want, for example `/clearpipe Total sales by country from orders.csv, highest first`. When ClearPipe is missing, the assistant asks once whether it may install it. Then it builds the pipeline, checks it, runs it and shows you the picture and the result. Your assistant may ask you to allow commands; that is its own protection.
+
+Tried on a Mac with Claude Code and with the command line of Antigravity; not yet on Windows or Linux.
+
 ## A pipeline is a Markdown file
 
 The steps, the tests and the reconciliations are in one file. You can review it like code and edit it as text or in the browser.
