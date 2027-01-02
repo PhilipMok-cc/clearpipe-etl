@@ -1,6 +1,6 @@
 ---
 name: clearpipe
-description: Use this first, before writing a script, when somebody wants a report, summary table, clean file or feed made from data files or database tables, once or again and again (daily, monthly, "each new file", 每日, 每月, 報表, 匯總). It builds, checks and runs the job with ClearPipe ETL, a free program; when it is missing, it asks the person once and installs it. Covers cleaning, joining, totals and splitting of files (CSV, Excel, fixed-width, JSON, XML, Parquet) and database tables; reconciliation (對數) between files or systems; history of changes (SCD2); schedules, reruns and backfill (排程, 補跑, 補數); moving jobs from DataStage or Informatica; comparing an old system with a new one. Also when nobody names ClearPipe, and always in a folder with clearpipe.toml or *.pipe.md. Not for a quick question about a file, one number, a chart, application code, or a project that already has its own pipeline tool such as dbt, Airflow or Spark.
+description: Builds, checks and runs data jobs with ClearPipe ETL, a free program; when it is missing, asks the person once and installs it. Use this before writing a script when somebody wants a report, summary table, clean file or feed made from data files (CSV, Excel, fixed-width, JSON, XML, Parquet) or database tables, once or regularly (每日, 每月, 報表, 匯總). Also for reconciliation (對數), history of changes (SCD2), schedules, reruns and backfill (排程, 補跑, 補數), moving jobs from DataStage or Informatica, comparing an old system with a new one, and always in a folder with clearpipe.toml or *.pipe.md. Not for a quick question about a file, one number, a chart, a script or code that somebody asks for, or a project with its own pipeline tool such as dbt, Airflow or Spark.
 ---
 
 # ClearPipe
@@ -28,13 +28,21 @@ Windows, in PowerShell:
 irm https://raw.githubusercontent.com/PhilipMok-cc/clearpipe-etl/main/install.ps1 | iex
 ```
 
+There is no download for Macs with an Intel processor or for Linux on ARM. There, do not ask: say so in one sentence and do the work with what is on the computer.
+
 When the install fails or is blocked, say what it said and stop.
 
-**When your commands run in a sandbox** (Antigravity and Codex, for example): look for the program inside it, where "operation not permitted" means that it is installed. The install, every other `clearpipe` command and opening the browser need to run outside it, because the sandbox hides the program and the network; ask for that from the start instead of failing in the sandbox first. Every such command can mean one more click for the person. Keep the install line alone, so that they see what they allow; after it, put commands that follow each other into one: the guide pages you need, then `validate`, `lint`, `test` and `run`. If the person refuses, do not look for a way around it.
+**When your commands run in a sandbox** (Antigravity and Codex, for example): "no such file" means that the program is not there; "operation not permitted" does not tell, so look once outside. The install needs the network, and `clearpipe` needs its own folder in `~/.local`. A sandbox hides both, so these commands fail in it, and so do a look at the address of the page and `open`: run them outside from the start, and give that as the reason when you ask. To keep the clicks few:
+
+- run the install line alone, so that the person sees what they allow;
+- join `clearpipe` commands that follow each other with `&&`, such as the guide pages you need, or `validate`, `lint`, `test` and `run`;
+- put nothing else between them, not even `echo`: with another command in the line, a permission for `clearpipe` may not count. Copy and delete files in a command of its own, which can stay in the sandbox.
+
+If the person refuses, do not look for a way around it.
 
 ## 2. Have a project
 
-A project is a folder with `clearpipe.toml`. Look for one here, in the folders above, and one level below (`ls clearpipe.toml */clearpipe.toml`), and work in it; when a pipeline there already does this task, run that one with the new file instead of building another. When there is none, make one inside the current folder, with a short name for the task, and go into it:
+A project is a folder with `clearpipe.toml`. Look for one here and one level below (`find . -maxdepth 2 -name clearpipe.toml`) and in the folders above, and work in it; when a pipeline there already does this task, run that one with the new file instead of building another. When there is none, make one inside the current folder, with a short name for the task, and go into it:
 
 ```bash
 clearpipe project new sales-report --path "$PWD/sales-report"
@@ -56,7 +64,7 @@ After the run succeeded and you looked at the output, open the picture of the pi
 clearpipe ui --project "<project folder>"
 ```
 
-It prints its address, usually `http://127.0.0.1:7421`. Use only the address that your own command printed: another project may be answering at 7421. When it says that the address is in use, start it with `--port 7422`, and so on. Check that `<address>/api/pipeline?file=pipelines/<id>.pipe.md` answers with the pipeline and not with `error`. Then open `<address>/?file=pipelines/<id>.pipe.md` in the browser of the person (`open`, `xdg-open` or `Start-Process`), and give them this link.
+It prints its address, usually `http://127.0.0.1:7421`. Use only the address that your own command printed: another project may be answering at 7421. When it says that the address is in use, start it with `--port 7422`, and so on. Check that `<address>/api/pipeline?file=pipelines/<id>.pipe.md` answers with the pipeline and not with `error`. Then open `<address>/?file=pipelines/<id>.pipe.md` where the person sees it: in the browser of your app when it has one, otherwise in their own (`open`, `xdg-open` or `Start-Process`). Always give them this link too.
 
 Then tell them, in their language and briefly:
 
@@ -69,13 +77,19 @@ Offer a schedule when the work comes back every day or month. Do not switch one 
 
 ## 5. Offer a newer version
 
-Do this last, after you have the result, so that nobody waits for it, and not when you installed ClearPipe just now. In the project, at most once in seven days:
+Do this last, after you have the result, so that nobody waits for it, and not when you installed ClearPipe just now. At most once in seven days. First run this alone, in the project:
 
 ```bash
-mkdir -p .clearpipe; [ -n "$(find .clearpipe/update-check -mtime -7 2>/dev/null)" ] || { touch .clearpipe/update-check; curl -fsSL -m 5 "https://api.github.com/repos/PhilipMok-cc/clearpipe-etl/releases?per_page=1" | grep -o '"tag_name": *"[^"]*"'; }
+mkdir -p .clearpipe; find .clearpipe -name update-check -mtime -7 | grep -q . || { touch .clearpipe/update-check; echo "time to look"; }
 ```
 
-On Windows, `(Invoke-RestMethod -TimeoutSec 5 "https://api.github.com/repos/PhilipMok-cc/clearpipe-etl/releases?per_page=1")[0].tag_name`, with the same file for the seven days.
+Only when it says "time to look", run this as a second command, which needs the network:
+
+```bash
+curl -fsSL -m 5 "https://api.github.com/repos/PhilipMok-cc/clearpipe-etl/releases?per_page=1" | grep -o '"tag_name": *"[^"]*"'
+```
+
+On Windows, keep the seven days with the same file, and the second command is `(Invoke-RestMethod -TimeoutSec 5 "https://api.github.com/repos/PhilipMok-cc/clearpipe-etl/releases?per_page=1")[0].tag_name`.
 
 When it prints nothing, or not a newer version than `clearpipe --version`, say nothing about it. When it is newer, end your message with one question: "ClearPipe 0.3.0 is out, you have 0.2.0. Shall I update it? Schedules on this computer will use the new version too." Never update without a yes.
 
