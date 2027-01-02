@@ -26,7 +26,13 @@ It checks the SHA-256, installs for your own user without administrator rights, 
 
 ## Let your AI assistant do it
 
-Add the ClearPipe Skill once. It is one text file, [SKILL.md](skills/clearpipe/SKILL.md). For Claude Code:
+Add the ClearPipe Skill once. It is one text file, [SKILL.md](skills/clearpipe/SKILL.md). In Claude Code, ask for it:
+
+```text
+Add this Skill for all my projects: https://github.com/PhilipMok-cc/clearpipe-etl/blob/main/skills/clearpipe/SKILL.md
+```
+
+Or add it in a terminal:
 
 ```bash
 curl -fsSL --create-dirs -o ~/.claude/skills/clearpipe/SKILL.md https://raw.githubusercontent.com/PhilipMok-cc/clearpipe-etl/main/skills/clearpipe/SKILL.md
